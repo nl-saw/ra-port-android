@@ -11,7 +11,26 @@
 [![Source-only](https://img.shields.io/badge/source--only-no%20game%20data-lightgrey)](#game-data)
 [![License](https://img.shields.io/badge/license-GPLv3%20with%20additional%20terms-blue)](#license-and-notice)
 
-`ra-port` lets you play Red Alert (1996) on modern platforms. It currently runs as native macOS and Linux executables, a local Android debug APK, and an iOS debug app, with SDL2 providing the platform layer.
+## Android Fixes
+
+> These Android fixes have been tested on Android only. The iOS build has not been tested with them.
+
+- Carried over the Android touch camera from the CnC-Port work: one-finger edge panning with selection clamping, two-finger pan/zoom, zoomed views reaching map edges, smooth pan batching, and a zoom deadband.
+- Ported player attack-move from CnC-Port: a normal tap-to-move engages the best enemy inside weapon range and then resumes to the clicked destination. Alt+click (desktop) or a quick two-finger tap (touch) issues a plain move. Dying enemies are skipped and a rejected target does not strand the unit.
+- Touch gestures after that port: quick two-finger tap = plain move, quick three-finger tap = show the whole screen again, long press = right click/deselect, and a tap during a movie skips it.
+- Stopped one-finger edge panning once a selection drag is active, and ignored extra fingers until the drag ends, so pinch cannot cancel the rubber band.
+- Restricted tactical zoom to the tactical viewport on the GPU; the sidebar and HUD stay unscaled.
+- Cached palette conversion and texture uploads for unchanged frames, so static screens (for example map selection) do not re-upload the frame texture 15 times a second. This avoids an Adreno `glBindTexture` crash.
+- Enabled vsync on the mobile renderer (with an uncapped fallback if the EGL stack rejects it), avoiding an Adreno `eglSwapBuffers` crash when opening map select.
+- Fixed dragging a selection rectangle stalling the simulation: the software cursor's 60 Hz timer was presenting the primary surface on every Lock/Unlock pair, blocking on vsync inside the input path. Frames now present only from the normal display blit.
+- Suspended the touch camera while win/lose/restart dialogs are active.
+- Added Android IME text entry for save descriptions and hall-of-fame names, including re-showing the keyboard when an active prompt is tapped.
+- Recreated the SDL renderer/texture after `SDL_RENDER_DEVICE_RESET` instead of continuing to update a dead texture.
+- Built the legacy engine as signed-char so ARM64 matches the original Windows behavior for movement, reinforcements, hovercraft, and fog-of-war shadows.
+- Removed the Ctrl+Q turbo cheat from the touch build (it could latch into an uncapped present storm).
+- Android now builds debug and release APKs for arm64-v8a and x86_64, currently signed with the debug key for local testing.
+
+`ra-port` lets you play Red Alert (1996) on modern platforms. It currently runs as native macOS and Linux executables, local Android debug and release APKs, and an iOS debug app, with SDL2 providing the platform layer.
 
 ![Red Alert running natively in a macOS window](docs/images/ra-port-macos-window.png)
 
@@ -29,7 +48,8 @@ This is an unofficial source port based on the source code Electronic Arts relea
 | --- | --- | --- |
 | :white_check_mark: | macOS on Apple Silicon | Builds and runs with CMake/Ninja. |
 | :white_check_mark: | Linux on Ubuntu | Builds and runs as a native SDL2 desktop executable. |
-| :white_check_mark: | Android debug APK | Builds a local landscape APK for arm64-v8a devices and emulators. |
+| :white_check_mark: | Android debug APK | Builds a local landscape APK for arm64-v8a and x86_64 devices and emulators. |
+| :white_check_mark: | Android release APK | Builds locally for arm64-v8a and x86_64. Signed with the debug key for local testing; not a store-ready release. |
 | :white_check_mark: | iOS debug app | Builds a landscape simulator/device app with CMake/Xcode. |
 | :white_check_mark: | Campaign | Allied and Soviet campaigns are fully working. |
 | :white_check_mark: | Skirmish | Local skirmish is fully working. |
@@ -39,7 +59,7 @@ This is an unofficial source port based on the source code Electronic Arts relea
 | :x: | Launcher/setup tools | Not ported. |
 | :x: | Expansion packs | Not a focus yet. |
 | :x: | `.app` bundle | Not packaged yet; the build creates a normal macOS executable. |
-| :x: | Android release build | Only local debug APKs are supported right now. |
+| :construction: | Android runtime validation | On-device/waydroid playtesting of the new camera and release build is in progress; see `docs/android-fixes.md`. |
 | :x: | iOS release build | Only local debug simulator/device builds are supported right now. |
 
 ## Quick Start
@@ -194,11 +214,11 @@ codesign --force --sign - build/redalert_mac
 
 Runtime files such as `SAVEGAME.*`, `OPTIONS.INI`, `ASSERT.TXT`, screenshots, logs, and generated palette caches are ignored by git.
 
-## Android Debug APK
+## Android APKs
 
 Android CI builds an arm64 debug APK with only a placeholder INI file. The `ra-port-android-build-check` artifact verifies compilation and packaging; playing requires a local build with your own game data.
 
-The Android target is for local development and testing only. It builds an arm64-v8a debug APK, locks the activity to landscape, uses touch-native input, and extracts the bundled debug assets into app storage on first launch.
+The Android target is for local development and testing only. It builds arm64-v8a and x86_64 debug/release APKs, locks the activity to landscape, uses touch-native input, and extracts the bundled assets into app storage on first launch.
 
 Install Android tooling:
 
@@ -222,6 +242,21 @@ The first build downloads SDL2 sources into ignored local storage under `android
 
 ```text
 android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+Build a release APK (still signed with the debug key, so it is for local testing only). On this machine the Android SDK and Gradle live under `./tmp`:
+
+```sh
+export ANDROID_HOME=$PWD/tmp/android-sdk
+export ANDROID_SDK_ROOT=$ANDROID_HOME
+export GRADLE_USER_HOME=$PWD/tmp/gradle-home
+tmp/gradle/gradle-9.4.1/bin/gradle -p android :app:assembleRelease
+```
+
+The release APK is written to:
+
+```text
+android/app/build/outputs/apk/release/app-release.apk
 ```
 
 Install and launch on a connected device or emulator:
@@ -316,13 +351,16 @@ On Android and iOS:
 
 | Gesture | Action |
 | --- | --- |
-| Tap | Left click |
+| Tap | Left click; with units selected, attack-move (engage enemies in range, then continue) |
 | Drag | Left-button drag, e.g. a selection box |
-| Long press or quick two-finger tap | Right click, e.g. deselect units |
+| Long press | Right click, e.g. deselect units |
+| Quick two-finger tap | Plain move (no attack-move auto-engagement) |
+| Hold or drag near a tactical-map edge | Pan the map |
 | Two-finger drag | Scroll the map, or move the magnified view when zoomed in |
-| Pinch | Magnify the screen, up to 3x |
-| Quick two-finger double tap | Show the whole screen again |
+| Pinch | Magnify the tactical map, up to 3x (sidebar/HUD stay unscaled) |
+| Quick three-finger tap | Show the whole screen again |
 | Tap during a movie | Skip the movie |
+
 ## Cheats
 
 Pressing **Q** during a single-player mission instantly wins it: the victory
@@ -330,7 +368,6 @@ briefing plays and the campaign advances to the next mission, exactly as if
 the mission objective had been completed. Q also remains the default
 "queue move" hotkey, so keyboard users who rely on queueing move waypoints
 will trigger the win instead.
-
 
 ## Tests
 

@@ -60,6 +60,10 @@ extern WolapiObject* pWolapi;
 #include "mcimovie.h"
 #endif
 #include "movie.h"
+
+#if defined(RA_MOBILE_TOUCH)
+static bool MobileCameraSuspended = false;
+#endif
 MPG_RESPONSE far __stdcall MpegCallback(MPG_CMD cmd, LPVOID data, LPVOID user);
 #endif
 
@@ -2279,7 +2283,14 @@ Mono_Set_Cursor(0,0);
 		PlayerWins = false;
 		PlayerRestarts = false;
 		Map.Help_Text(TXT_NONE);
+#if defined(RA_MOBILE_TOUCH)
+		bool previous_camera_suspended = MobileCameraSuspended;
+		MobileCameraSuspended = true;
+#endif
 		Do_Win();
+#if defined(RA_MOBILE_TOUCH)
+		MobileCameraSuspended = previous_camera_suspended;
+#endif
 		return(!GameActive);
 	}
 	if (PlayerLoses) {
@@ -2298,7 +2309,14 @@ Mono_Set_Cursor(0,0);
 		PlayerLoses = false;
 		PlayerRestarts = false;
 		Map.Help_Text(TXT_NONE);
+#if defined(RA_MOBILE_TOUCH)
+		bool previous_camera_suspended = MobileCameraSuspended;
+		MobileCameraSuspended = true;
+#endif
 		Do_Lose();
+#if defined(RA_MOBILE_TOUCH)
+		MobileCameraSuspended = previous_camera_suspended;
+#endif
 		return(!GameActive);
 	}
 	if (PlayerRestarts) {
@@ -2309,7 +2327,14 @@ Mono_Set_Cursor(0,0);
 		PlayerLoses = false;
 		PlayerRestarts = false;
 		Map.Help_Text(TXT_NONE);
+#if defined(RA_MOBILE_TOUCH)
+		bool previous_camera_suspended = MobileCameraSuspended;
+		MobileCameraSuspended = true;
+#endif
 		Do_Restart();
+#if defined(RA_MOBILE_TOUCH)
+		MobileCameraSuspended = previous_camera_suspended;
+#endif
 		return(!GameActive);
 	}
 
@@ -5518,5 +5543,89 @@ bool Force_Scenario_Available( const char* szName )
 		return Force_CD_Available( 3 );
 	}
 	return true;
+}
+#endif
+
+#if defined(RA_MOBILE_TOUCH)
+/*
+**	Mobile bridge used by the SDL touch camera. GameActive is true only while
+**	an actual mission is running; the sidebar may be hidden or may not have
+**	activated yet, so it must not be part of this test.
+*/
+static bool MobileTouchCameraMode = false;
+
+extern "C" int RA95_GetTacticalViewport(int *x, int *y, int *w, int *h)
+{
+	if (!GameActive || MobileCameraSuspended || SpecialDialog != SDLG_NONE) {
+		return 0;
+	}
+
+	int left = Map.TacPixelX;
+	int top = Map.TacPixelY;
+	int width = Lepton_To_Pixel(Map.TacLeptonWidth);
+	int height = Lepton_To_Pixel(Map.TacLeptonHeight);
+	if (width <= 0 || height <= 0 || left < 0 || top < 0 ||
+			left + width > SeenBuff.Get_Width() ||
+			top + height > SeenBuff.Get_Height()) {
+		return 0;
+	}
+
+	if (x) *x = left;
+	if (y) *y = top;
+	if (w) *w = width;
+	if (h) *h = height;
+	return 1;
+}
+
+extern "C" void RA95_SetMobileTouchMode(int enabled)
+{
+	MobileTouchCameraMode = enabled != 0;
+}
+
+extern "C" int RA95_MobileTouchMode(void)
+{
+	return MobileTouchCameraMode ? 1 : 0;
+}
+
+/*
+**	Direct camera move for touch panning. dx/dy are view displacements in
+**	native game pixels (positive is east/south). The engine still performs
+**	the final map-boundary clipping and redraw flagging.
+*/
+extern "C" void RA95_MobilePanView(float dx, float dy)
+{
+	if (!GameActive || MobileCameraSuspended || SpecialDialog != SDLG_NONE) {
+		return;
+	}
+	if (dx == 0.0f && dy == 0.0f) {
+		return;
+	}
+
+	double magnitude = __builtin_sqrt((double)dx * (double)dx + (double)dy * (double)dy);
+	if (magnitude <= 0.0) {
+		return;
+	}
+
+	int scaled_x = (int)(dx * 256.0f);
+	int scaled_y = (int)(dy * 256.0f);
+	if (scaled_x == 0 && scaled_y == 0) {
+		return;
+	}
+
+	DirType facing = Desired_Facing256(0, 0, scaled_x, scaled_y);
+	int distance = (int)(magnitude * ((double)ICON_LEPTON_W / (double)ICON_PIXEL_W) + 0.5);
+	if (distance < 1) {
+		return;
+	}
+
+	Map.Scroll_Map(facing, distance, true);
+}
+
+extern "C" void RA95_MobileRequestRedraw(void)
+{
+	if (!GameActive || MobileCameraSuspended || SpecialDialog != SDLG_NONE) {
+		return;
+	}
+	Map.Flag_To_Redraw(false);
 }
 #endif

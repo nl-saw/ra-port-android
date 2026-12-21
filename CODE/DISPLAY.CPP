@@ -3367,6 +3367,10 @@ void DisplayClass::Mouse_Left_Release(CELL cell, int x, int y, ObjectClass * obj
 
 	} else {
 
+#if defined(RA_MOBILE_TOUCH)
+		PlainMoveOrder = MacSDL_ConsumeMobilePlainMove() != 0;
+#endif
+
 		bool mobile_fast_rubber_band = false;
 		int rubber_band_start_x = BandX;
 		int rubber_band_start_y = BandY;
@@ -3623,6 +3627,9 @@ void DisplayClass::Mouse_Left_Release(CELL cell, int x, int y, ObjectClass * obj
 			}
 
 			IsTentative = false;
+#if defined(RA_MOBILE_TOUCH)
+			PlainMoveOrder = false;
+#endif
 		}
 	}
 

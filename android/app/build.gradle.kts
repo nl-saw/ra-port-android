@@ -19,17 +19,27 @@ android {
         applicationId = "com.raport.redalert"
         minSdk = 23
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1-debug"
+        versionCode = 3
+        versionName = "0.3"
 
         ndk {
-            abiFilters += "arm64-v8a"
+            abiFilters += listOf("arm64-v8a", "x86_64")
         }
 
         externalNativeBuild {
             cmake {
                 arguments += listOf("-DANDROID_STL=c++_shared")
             }
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            versionNameSuffix = "-debug"
+        }
+        getByName("release") {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
@@ -43,6 +53,9 @@ android {
             )
         }
         getByName("debug") {
+            assets.setSrcDirs(listOf(generatedDebugAssetsDir))
+        }
+        getByName("release") {
             assets.setSrcDirs(listOf(generatedDebugAssetsDir))
         }
     }
@@ -62,7 +75,7 @@ android {
 
 val prepareDebugRedAlertAssets = tasks.register<Sync>("prepareDebugRedAlertAssets") {
     group = "build"
-    description = "Copies local ignored Red Alert assets into debug APK assets for assembleDebug."
+    description = "Copies local ignored Red Alert assets into APK assets for debug and release builds."
     from(localRedAlertAssets)
     into(generatedDebugAssets.map { it.dir("redalert") })
 
@@ -77,7 +90,11 @@ val prepareDebugRedAlertAssets = tasks.register<Sync>("prepareDebugRedAlertAsset
     }
 }
 
-tasks.matching { it.name == "mergeDebugAssets" }.configureEach {
+tasks.matching {
+    it.name == "mergeDebugAssets" ||
+        it.name == "mergeReleaseAssets" ||
+        it.name.lowercase().contains("lint")
+}.configureEach {
     dependsOn(prepareDebugRedAlertAssets)
 }
 

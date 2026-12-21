@@ -146,6 +146,11 @@ set(RA95_COMPILE_DEFINITIONS
 )
 
 set(RA95_COMPILE_OPTIONS
+    # The original game code stores negative values in plain char tables
+    # (trig tables, shadow tables, etc.) and relies on signed char semantics.
+    # AArch64/ARM targets default plain char to unsigned, which turns values
+    # such as -1 and -3 into 255 and 253. Match the original Windows build.
+    -fsigned-char
     -Wno-unknown-pragmas
     -Wno-multichar
 )

@@ -143,6 +143,7 @@ extern VersionClass				VerNum;
 extern bool							SlowPalette;
 extern bool							ScoresPresent;
 extern bool							AllowVoice;
+extern bool							PlainMoveOrder;
 extern NewConfigType				NewConfig;
 extern VoxType						SpeakQueue;
 extern bool							PlayerWins;

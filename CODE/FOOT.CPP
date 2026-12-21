@@ -10,6 +10,62 @@
 
 #include	"function.h"
 
+/*
+**	Attack-move state. This is intentionally kept out of FootClass: adding
+**	even one bit to the saved object layout changes the class sizes that
+**	SAVEGAME_VERSION is derived from and makes existing saves unloadable.
+*/
+#define MAX_ATTACK_MOVE_UNITS 2048
+struct FootAttackMoveEntry {
+	FootClass * unit;
+	TARGET destination;
+};
+static FootAttackMoveEntry AttackMoveUnits[MAX_ATTACK_MOVE_UNITS];
+static int AttackMoveUnitCount = 0;
+
+static FootAttackMoveEntry * Foot_Attack_Move_Find(FootClass * obj)
+{
+	if (!obj) {
+		return(NULL);
+	}
+	for (int index = 0; index < AttackMoveUnitCount; index++) {
+		if (AttackMoveUnits[index].unit == obj) {
+			return(&AttackMoveUnits[index]);
+		}
+	}
+	return(NULL);
+}
+
+static bool Foot_Attack_Move_Active(FootClass * obj)
+{
+	return(Foot_Attack_Move_Find(obj) != NULL);
+}
+
+static TARGET Foot_Attack_Move_Destination(FootClass * obj)
+{
+	FootAttackMoveEntry * entry = Foot_Attack_Move_Find(obj);
+	return(entry ? entry->destination : TARGET_NONE);
+}
+
+static void Foot_Set_Attack_Move(FootClass * obj, bool active, TARGET destination = TARGET_NONE)
+{
+	if (!obj) {
+		return;
+	}
+	FootAttackMoveEntry * entry = Foot_Attack_Move_Find(obj);
+	if (active) {
+		if (entry) {
+			entry->destination = destination;
+		} else if (AttackMoveUnitCount < MAX_ATTACK_MOVE_UNITS) {
+			AttackMoveUnits[AttackMoveUnitCount].unit = obj;
+			AttackMoveUnits[AttackMoveUnitCount].destination = destination;
+			AttackMoveUnitCount++;
+		}
+	} else if (entry) {
+		*entry = AttackMoveUnits[--AttackMoveUnitCount];
+	}
+}
+
 
 /***********************************************************************************************
  * FootClass::FootClass -- Default constructor for foot class objects.                         *
@@ -57,10 +113,16 @@ FootClass::FootClass(RTTIType rtti, int id, HousesType house) :
 	FormationMaxSpeed(MPH_IMMOBILE),
 	HeadToCoord(0)
 {
+	Foot_Set_Attack_Move(this, false);
 	Path[0] = FACING_NONE;
 	for (int index = 0; index < ARRAY_SIZE(NavQueue); index++) {
 		NavQueue[index] = TARGET_NONE;
 	}
+}
+
+FootClass::~FootClass(void)
+{
+	Foot_Set_Attack_Move(this, false);
 }
 
 
@@ -422,10 +484,54 @@ int FootClass::Mission_Move(void)
 
 	if (!Target_Legal(NavCom) && !IsDriving && MissionQueue == MISSION_NONE) {
 		Enter_Idle_Mode();
+		Foot_Set_Attack_Move(this, false);
 		return(1);
 	}
-//	if (!Target_Legal(TarCom) && !House->IsPlayerControl && !House->IsHuman) {
-	if (!Target_Legal(TarCom) && !House->IsPlayerControl && !House->IsHuman && (!Team.Is_Valid() || !Team->Class->IsSuicide)) {
+
+	/*
+	**	Attack-move: while the player's units are moving to their destination,
+	**	stop and engage the best enemy inside weapon range. The player's ordered
+	**	destination is kept in AttackMoveUnits; when the target dies, the move
+	**	is restored and the unit carries on. Targets are assigned through
+	**	Override_Mission (not Target_Something_Nearby first) so SuspendedTarCom
+	**	stays empty.
+	*/
+	if (Foot_Attack_Move_Active(this) && House->IsHuman) {
+		if (Can_Player_Fire() && !Target_Legal(TarCom)) {
+			TARGET target = Greatest_Threat(THREAT_RANGE);
+
+			/*
+			**	Greatest_Threat scans the map cells, which can still contain an
+			**	enemy that was just destroyed (Strength 0, death animation still
+			**	playing). Skip those objects here; Assign_Target would reject
+			**	them and leave the unit in an empty attack mission.
+			*/
+			if (Target_Legal(target)) {
+				ObjectClass * object = As_Object(target);
+				if (object && (!object->IsActive || object->Strength == 0)) {
+					target = TARGET_NONE;
+				}
+			}
+			if (Target_Legal(target)) {
+				Override_Mission(MISSION_ATTACK, target, TARGET_NONE);
+
+				/*
+				**	If the target was rejected (for example it died between the
+				**	scan and the assignment), cancel the override and keep going
+				**	to the ordered destination.
+				*/
+				if (!Target_Legal(TarCom)) {
+					SuspendedMission = MISSION_NONE;
+					SuspendedTarCom = TARGET_NONE;
+					SuspendedNavCom = TARGET_NONE;
+					MissionQueue = MISSION_NONE;
+					Assign_Target(TARGET_NONE);
+					Assign_Destination(Foot_Attack_Move_Destination(this));
+				}
+			}
+		}
+//	} else if (!Target_Legal(TarCom) && !House->IsPlayerControl && !House->IsHuman) {
+	} else if (!Target_Legal(TarCom) && !House->IsPlayerControl && !House->IsHuman && (!Team.Is_Valid() || !Team->Class->IsSuicide)) {
 		Target_Something_Nearby(THREAT_RANGE);
 	}
 	return(MissionControl[Mission].Normal_Delay() + Random_Pick(0, 2));
@@ -492,7 +598,20 @@ int FootClass::Mission_Attack(void)
 	if (Target_Legal(TarCom)) {
 		Approach_Target();
 	} else {
-		Enter_Idle_Mode();
+		/*
+		**	An attack-move resumed after its target died. The engine's
+		**	SuspendedNavCom can be overwritten by other temporary overrides
+		**	(for example a path-blocked attack), so use the destination the
+		**	player actually ordered. Without this, units stop where the target
+		**	died (or go idle) instead of continuing to the clicked spot.
+		*/
+		TARGET destination = Foot_Attack_Move_Destination(this);
+		if (Target_Legal(destination)) {
+			Assign_Destination(destination);
+			Assign_Mission(MISSION_MOVE);
+		} else {
+			Enter_Idle_Mode();
+		}
 	}
 	return(MissionControl[Mission].Normal_Delay() + Random_Pick(0, 2));
 }
@@ -969,6 +1088,7 @@ int FootClass::Mission_Guard_Area(void)
 bool FootClass::Unlimbo(COORDINATE coord, DirType dir)
 {
 	assert(IsActive);
+	Foot_Set_Attack_Move(this, false);
 
 	/*
 	**	Try to unlimbo the unit.
@@ -1105,6 +1225,18 @@ void FootClass::Active_Click_With(ActionType action, ObjectClass * object)
 	assert(IsActive);
 	assert(object != NULL);
 
+	/*
+	**	A new player order dismisses any temporary attack override left over
+	**	from an attack-move, so a stale suspended mission cannot resurrect
+	**	and send the unit back to an old destination later.
+	*/
+	if (Foot_Attack_Move_Active(this)) {
+		SuspendedMission = MISSION_NONE;
+		SuspendedTarCom = TARGET_NONE;
+		SuspendedNavCom = TARGET_NONE;
+	}
+	Foot_Set_Attack_Move(this, false);
+
 	switch (action) {
 		case ACTION_GUARD_AREA:
 			if (Can_Player_Fire() && Can_Player_Move()) {
@@ -1170,6 +1302,8 @@ void FootClass::Active_Click_With(ActionType action, ObjectClass * object)
 				}
 
 				Player_Assign_Mission(MISSION_MOVE, TARGET_NONE, targ);
+				Foot_Set_Attack_Move(this, !(PlainMoveOrder ||
+					Keyboard->Down(KN_LALT) || Keyboard->Down(KN_RALT)), targ);
 			}
 			break;
 
@@ -1199,6 +1333,13 @@ void FootClass::Active_Click_With(ActionType action, ObjectClass * object)
 void FootClass::Active_Click_With(ActionType action, CELL cell)
 {
 	assert(IsActive);
+
+	if (Foot_Attack_Move_Active(this)) {
+		SuspendedMission = MISSION_NONE;
+		SuspendedTarCom = TARGET_NONE;
+		SuspendedNavCom = TARGET_NONE;
+	}
+	Foot_Set_Attack_Move(this, false);
 
 	action = What_Action(cell);
 	switch (action) {
@@ -1237,7 +1378,10 @@ void FootClass::Active_Click_With(ActionType action, CELL cell)
 #endif
 				}
 
-				Player_Assign_Mission(MISSION_MOVE, TARGET_NONE, ::As_Target(cell));
+				TARGET destination = ::As_Target(cell);
+				Player_Assign_Mission(MISSION_MOVE, TARGET_NONE, destination);
+				Foot_Set_Attack_Move(this, !(PlainMoveOrder ||
+					Keyboard->Down(KN_LALT) || Keyboard->Down(KN_RALT)), destination);
 			}
 			break;
 
@@ -1455,8 +1599,14 @@ bool FootClass::Restore_Mission(void)
 {
 	assert(IsActive);
 
+	MissionType suspended = SuspendedMission;
 	if (TechnoClass::Restore_Mission()) {
-		Assign_Destination(SuspendedNavCom);
+		TARGET destination = Foot_Attack_Move_Destination(this);
+		if (suspended == MISSION_MOVE && Target_Legal(destination)) {
+			Assign_Destination(destination);
+		} else {
+			Assign_Destination(SuspendedNavCom);
+		}
 		return(true);
 	}
 	return(false);

@@ -313,6 +313,13 @@ bool ScoresPresent;
 */
 bool AllowVoice = true;
 
+/*
+**	True while a forced (non-attack) move click is being dispatched. Set for
+**	the current click from the mobile plain-move gesture, and combined with
+**	the Alt modifier inside FootClass::Active_Click_With.
+*/
+bool PlainMoveOrder = false;
+
 
 /***************************************************************************
 **	This is the current frame number. This number is guaranteed to count

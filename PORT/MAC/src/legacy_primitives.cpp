@@ -41,6 +41,19 @@ extern BOOL UseBigShapeBuffer;
 extern bool UseOldShapeDraw;
 void *Get_Shape_Header_Data(void *ptr);
 
+extern KeyboardClass *Keyboard;
+
+extern "C" void RA95_MobileInjectKey(unsigned int vk, int shift)
+{
+	unsigned short key = (unsigned short)(vk & 0xFF);
+	if (shift) {
+		key |= WWKEY_SHIFT_BIT;
+	}
+	if (Keyboard) {
+		Keyboard->Put(key);
+	}
+}
+
 char const *EngMisStr[] = { NULL };
 char ModemRXString[80] = {0};
 WinModemClass *SerialPort = NULL;

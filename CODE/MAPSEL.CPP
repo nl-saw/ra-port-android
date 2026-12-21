@@ -213,7 +213,14 @@ char const * Map_Selection(void)
 			CopyType = 0;
 		}
 #endif
-		Cycle_Call_Back_Delay(1, mappalette);
+		/*
+		**	The palette pulse used to re-upload the full frame texture about 15
+		**	times a second while this screen sat idle. On the Adreno GLES
+		**	driver that eventually crashed in glBindTexture through
+		**	SDL_UpdateTexture. Keep the wait loop and its redraws, but stop the
+		**	palette-only cycle so a static screen does not re-upload.
+		*/
+		Call_Back_Delay(1);
 		int choice = Mouse_Over_Spot(house, scenario);
 		if (choice == -1) {
 			shape = MOUSE_NORMAL;

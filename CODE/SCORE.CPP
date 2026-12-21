@@ -14,6 +14,10 @@ extern short StreamLowImpact;
 
 #include	"function.h"
 
+#if defined(RA_MOBILE_TOUCH)
+#include	"ra_mobile_bridge.h"
+#endif
+
 #define SCORETEXT_X		184
 #define SCORETEXT_Y		8
 #define CASUALTY_Y		88
@@ -1375,6 +1379,10 @@ void ScoreClass::Input_Name(char str[], int xpos, int ypos, char const pal[])
 
 	void const * keystrok = MFCD::Retrieve("KEYSTROK.AUD");
 
+#if defined(RA_MOBILE_TOUCH)
+	RA95_MobileStartTextInput();
+#endif
+
 	/*
 	** Ready the hidpage so it can restore background under zoomed letters
 	*/
@@ -1446,6 +1454,10 @@ void ScoreClass::Input_Name(char str[], int xpos, int ypos, char const pal[])
 			}
 		}
 	} while (key != KA_RETURN);					//	} while(key != KN_RETURN && key!=KN_KEYPAD_RETURN);
+
+#if defined(RA_MOBILE_TOUCH)
+	RA95_MobileStopTextInput();
+#endif
 }
 
 
@@ -1669,6 +1681,13 @@ void Call_Back_Delay(int time)
 	CDTimerClass<SystemTimerClass> cd;
 	CDTimerClass<SystemTimerClass> callbackcd = 0;
 
+#if !defined(RA_MOBILE_TOUCH)
+	/*
+	**	The Ctrl+Q turbo cheat is kept on desktop, but removed from the touch
+	**	build: a stuck on-screen or IME key could latch ControlQ and zero
+	**	every frame delay, turning the render loop into an uncapped present
+	**	storm. (Matches the CnC-Port Android fix.)
+	*/
 	if (!ControlQ) {
 		if (Keyboard->Down(KN_LCTRL) && Keyboard->Down(KN_Q)) {
 			ControlQ = 1;
@@ -1676,6 +1695,7 @@ void Call_Back_Delay(int time)
 		}
 	}
 	if (ControlQ) time=0;
+#endif
 
 	cd = time;
 	StreamLowImpact = true;

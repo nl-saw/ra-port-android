@@ -250,7 +250,14 @@ public:
 
 	HRESULT Unlock(LPVOID)
 	{
-		if (caps & DDSCAPS_PRIMARYSURFACE) {
+		/*
+		**	The engine also locks/unlocks the primary page for incidental
+		**	draws (software cursor redraws from its 60 Hz timer). Those must
+		**	not become their own vsync-blocked presents: the actual frame is
+		**	presented once by the Blt in Blit_Display. Presenting here while
+		**	inside the timer pump blocked the input path and starved the game.
+		*/
+		if ((caps & DDSCAPS_PRIMARYSURFACE) && !MacSDL_InTimerPump()) {
 			MacSDL_Present8(pixels, width, height, pitch);
 		}
 		return DD_OK;

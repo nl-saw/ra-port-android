@@ -206,7 +206,21 @@ assert_file_contains PORT/MAC/src/mac_sdl_runtime.cpp "RA_MOBILE_TOUCH"
 assert_file_contains PORT/MAC/src/mac_sdl_runtime.cpp "MobileTouchGesture"
 assert_file_contains PORT/MAC/src/mac_sdl_runtime.cpp "MobilePointerDragCandidate"
 assert_file_contains PORT/MAC/src/mac_sdl_runtime.cpp "SDL_RENDERER_ACCELERATED"
-assert_file_not_contains PORT/MAC/src/mac_sdl_runtime.cpp "SDL_RENDERER_PRESENTVSYNC"
+assert_file_contains PORT/MAC/src/mac_sdl_runtime.cpp "SDL_RENDERER_PRESENTVSYNC"
+assert_file_contains PORT/MAC/src/mac_sdl_runtime.cpp "vsync renderer unavailable, retrying without vsync"
+assert_file_contains PORT/MAC/src/mac_sdl_runtime.cpp "SDL_RENDER_DEVICE_RESET"
+assert_file_contains PORT/MAC/src/mac_sdl_runtime.cpp "mac_recreate_renderer_after_reset"
+assert_file_contains PORT/MAC/src/mac_sdl_runtime.cpp "mac_frame_matches_uploaded"
+assert_file_contains PORT/MAC/src/mac_sdl_runtime.cpp "SDL_RenderCopyF"
+assert_file_contains PORT/MAC/src/mac_sdl_runtime.cpp "mac_tactical_map_rect"
+assert_file_contains PORT/MAC/src/mac_sdl_runtime.cpp "MacInTimerPump"
+assert_file_contains PORT/MAC/src/mac_sdl_runtime.cpp "RA95_MobileStartTextInput"
+assert_file_contains PORT/MAC/src/mac_sdl_runtime.cpp "SDL_TEXTINPUT"
+assert_file_contains PORT/MAC/src/mac_sdl_runtime.cpp "mobile_camera_update"
+assert_file_contains PORT/MAC/src/mac_sdl_runtime.cpp "MobileCameraFinger"
+assert_file_contains PORT/MAC/src/mac_sdl_runtime.cpp "SDL_IsScreenKeyboardShown"
+assert_file_contains PORT/MAC/src/mac_sdl_runtime.cpp "mobile_queue_plain_move_click"
+assert_file_contains PORT/MAC/src/mac_sdl_runtime.cpp "MacSDL_ConsumeMobilePlainMove"
 assert_file_contains PORT/MAC/src/mac_sdl_runtime.cpp "SDL_CreateRenderer(MacWindow, -1, SDL_RENDERER_SOFTWARE)"
 assert_file_contains PORT/MAC/src/mac_sdl_runtime.cpp "SDL_ShowCursor(SDL_DISABLE)"
 assert_file_not_contains PORT/MAC/src/mac_sdl_runtime.cpp 'SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software")'
@@ -219,6 +233,21 @@ assert_file_not_contains PORT/MAC/src/mac_sdl_runtime.cpp "AndroidTouchGesture"
 assert_file_not_contains PORT/MAC/src/mac_sdl_runtime.cpp "#if defined(__ANDROID__)"
 assert_file_contains CODE/TAB.CPP "Mobile touch taps can land on the exact top row"
 assert_file_contains CODE/DISPLAY.CPP "RA_MOBILE_TOUCH"
+assert_file_contains CODE/CONQUER.CPP "RA95_GetTacticalViewport"
+assert_file_contains CODE/CONQUER.CPP "MobileCameraSuspended"
+assert_file_contains CODE/CONQUER.CPP "RA95_MobilePanView"
+assert_file_contains CODE/FOOT.CPP "Foot_Attack_Move_Active"
+assert_file_contains CODE/FOOT.CPP "PlainMoveOrder"
+assert_file_contains CODE/GLOBALS.CPP "bool PlainMoveOrder = false;"
+assert_file_contains CODE/DISPLAY.CPP "MacSDL_ConsumeMobilePlainMove"
+assert_file_contains CODE/SCROLL.CPP "RA95_MobileTouchMode"
+assert_file_contains CODE/SCORE.CPP "RA95_MobileStartTextInput"
+assert_file_contains CODE/LOADDLG.CPP "RA95_MobileStartTextInput"
+assert_file_contains cmake/ra95_common.cmake "-fsigned-char"
+assert_file_contains PORT/MAC/src/legacy_primitives.cpp "RA95_MobileInjectKey"
+assert_file_contains PORT/MAC/include/ddraw.h "!MacSDL_InTimerPump()"
+assert_file_contains android/app/build.gradle.kts 'abiFilters += listOf("arm64-v8a", "x86_64")'
+assert_file_contains android/app/src/main/AndroidManifest.xml 'windowSoftInputMode="adjustResize"'
 perl -0ne 'exit(/void DisplayClass::Mouse_Left_Release\([^\)]*\)[\s\S]*MobileRubberBand_ShouldCommitCandidateOnRelease[\s\S]*if \(IsRubberBand \|\| mobile_fast_rubber_band\)/s ? 0 : 1)' "$ROOT_DIR/CODE/DISPLAY.CPP" \
   || fail "mobile touch fast rubber-band fallback must be in Mouse_Left_Release"
 assert_file_contains CODE/DISPLAY.CPP "MacSDL_ConsumeMobilePointerDrag"
@@ -236,6 +265,8 @@ perl -0ne 'exit(/static void mac_queue_mouse_button_with_cursor\([^\)]*\)\s*\{\s
 
 perl -0ne 'exit(/static void mac_update_mouse_position\([^\)]*\)\s*\{(?:(?!mac_queue_message)[\s\S])*?\}/s ? 0 : 1)' "$ROOT_DIR/PORT/MAC/src/mac_sdl_runtime.cpp" \
   || fail "mouse motion must update cursor state without flooding the legacy message queue"
+assert_file_contains PORT/MAC/src/mac_sdl_runtime.cpp "mac_queue_mouse_motion"
+assert_file_contains PORT/MAC/src/mac_sdl_runtime.cpp "WM_MOUSEMOVE"
 
 perl -0ne 'exit(/void MacSDL_Present8\([^\)]*\)\s*\{[\s\S]*if \(MacPresenting\)[\s\S]*MacPresenting = true;[\s\S]*SDL_RenderPresent\(MacRenderer\);[\s\S]*MacPresenting = false;/s ? 0 : 1)' "$ROOT_DIR/PORT/MAC/src/mac_sdl_runtime.cpp" \
   || fail "nested primary-surface writes must not trigger nested presentations"
@@ -479,6 +510,10 @@ inc_winvq_ww=(-I"$tmpdir/casefold/winvq/include/wwlib32" -I"$ROOT_DIR/WINVQ/INCL
 "${cxx_cmd[@]}" "${inc_port[@]}" \
   "$ROOT_DIR/tests/mobile_zoom_test.cpp" -o "$tmpdir/mobile_zoom_test"
 "$tmpdir/mobile_zoom_test"
+
+"${cxx_cmd[@]}" "${inc_port[@]}" \
+  "$ROOT_DIR/tests/mobile_camera_test.cpp" -o "$tmpdir/mobile_camera_test"
+"$tmpdir/mobile_camera_test"
 
 "${cxx_cmd[@]}" "${inc_port[@]}" \
   "$ROOT_DIR/tests/mobile_zoom_input_test.cpp" "$ROOT_DIR/PORT/MAC/src/mac_timer.cpp" \

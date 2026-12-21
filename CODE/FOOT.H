@@ -234,6 +234,7 @@ class FootClass :	public TechnoClass
 		*/
 		FootClass(NoInitClass const & x) : TechnoClass(x), Team(x), PathDelay(x), BaseAttackTimer(x) {};
 		FootClass(RTTIType rtti, int id, HousesType house);
+		virtual ~FootClass(void);
 
 		/*---------------------------------------------------------------------
 		**	Member function prototypes.
@@ -352,4 +353,3 @@ class FootClass :	public TechnoClass
 };
 
 #endif
-

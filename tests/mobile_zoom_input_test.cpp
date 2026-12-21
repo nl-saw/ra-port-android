@@ -6,6 +6,41 @@
 bool InMovie = false;
 LRESULT FAR PASCAL _export Windows_Procedure(HWND, UINT, WPARAM, LPARAM) { return 0; }
 
+/*
+**	The runtime talks to the game through the mobile bridge. This test feeds
+**	touch events directly, so provide a full-frame tactical viewport and
+**	record camera requests instead of running the real game.
+*/
+static int CameraPans = 0;
+static int CameraRedraws = 0;
+static int TestMapX = 0;
+static int TestMapY = 0;
+static int TestMapW = 640;
+static int TestMapH = 400;
+
+extern "C" int RA95_GetTacticalViewport(int *x, int *y, int *w, int *h)
+{
+	if (x) *x = TestMapX;
+	if (y) *y = TestMapY;
+	if (w) *w = TestMapW;
+	if (h) *h = TestMapH;
+	return 1;
+}
+
+extern "C" void RA95_SetMobileTouchMode(int) {}
+
+extern "C" void RA95_MobilePanView(float, float)
+{
+	CameraPans++;
+}
+
+extern "C" void RA95_MobileRequestRedraw(void)
+{
+	CameraRedraws++;
+}
+
+extern "C" void RA95_MobileInjectKey(unsigned int, int) {}
+
 static void touch(Uint32 type, SDL_FingerID id, float x, float y)
 {
 	SDL_Event event;
@@ -35,36 +70,151 @@ static void pair_tap()
 	touch(SDL_FINGERUP, 2, .6f, .5f);
 }
 
+static void triple_tap()
+{
+	touch(SDL_FINGERDOWN, 1, .4f, .5f);
+	touch(SDL_FINGERDOWN, 2, .5f, .5f);
+	touch(SDL_FINGERDOWN, 3, .6f, .5f);
+	touch(SDL_FINGERUP, 1, .4f, .5f);
+	touch(SDL_FINGERUP, 2, .5f, .5f);
+	touch(SDL_FINGERUP, 3, .6f, .5f);
+}
+
+/*
+**	Rendering path: a zoomed tactical viewport is drawn as a GPU crop/scale
+**	overlay while the sidebar/HUD outside the tactical rect stay unscaled.
+**	Render into a target texture so the frame can be read back after Present.
+*/
+static void check_zoom_rendering()
+{
+	static unsigned char frame[640 * 400];
+	static uint32_t readback[640 * 400];
+	for (int y = 0; y < 400; ++y) {
+		for (int x = 0; x < 640; ++x) {
+			frame[y * 640 + x] = (unsigned char)((x * 3 + y * 5) & 0xFF);
+		}
+	}
+
+	SDL_Texture *target = SDL_CreateTexture(MacRenderer, SDL_PIXELFORMAT_ARGB8888,
+		SDL_TEXTUREACCESS_TARGET, 640, 400);
+	assert(target != 0);
+	assert(SDL_SetRenderTarget(MacRenderer, target) == 0);
+
+	TestMapX = 0;
+	TestMapY = 0;
+	TestMapW = 560;
+	TestMapH = 400;
+	MacTacticalZoom = 2.0f;
+	MacZoomOffsetX = 0.0f;
+	MacZoomOffsetY = 0.0f;
+
+	MacSDL_Present8(frame, 640, 400, 640);
+	assert(SDL_RenderReadPixels(MacRenderer, 0, SDL_PIXELFORMAT_ARGB8888,
+		readback, 640 * (int)sizeof(uint32_t)) == 0);
+	assert(SDL_SetRenderTarget(MacRenderer, 0) == 0);
+
+	/* The crop is (140,100)-(420,300) in the source frame. */
+	uint32_t map_pixel = readback[0];
+	unsigned char expected_map = frame[100 * 640 + 140];
+	assert((map_pixel & 0xFF) == expected_map);
+	assert(((map_pixel >> 8) & 0xFF) == expected_map);
+	assert(((map_pixel >> 16) & 0xFF) == expected_map);
+
+	/* The sidebar starts at x=560 and must still show the unscaled frame. */
+	uint32_t sidebar_pixel = readback[200 * 640 + 600];
+	unsigned char expected_sidebar = frame[200 * 640 + 600];
+	assert((sidebar_pixel & 0xFF) == expected_sidebar);
+	assert(((sidebar_pixel >> 8) & 0xFF) == expected_sidebar);
+
+	SDL_DestroyTexture(target);
+	TestMapW = 640;
+	MacTacticalZoom = 1.0f;
+}
+
+/*
+**	Mouse motion posts one WM_MOUSEMOVE at a time; the newest position lives
+**	in MacMousePoint for GetCursorPos(), so a fast mouse cannot fill the queue.
+*/
+static void check_mouse_motion_queue()
+{
+	SDL_Event event;
+	MSG message;
+	while (mac_pop_message(&message, true)) {}
+
+	for (int index = 0; index < 100; ++index) {
+		memset(&event, 0, sizeof(event));
+		event.type = SDL_MOUSEMOTION;
+		event.motion.x = 100 + index;
+		event.motion.y = 200;
+		assert(SDL_PushEvent(&event) == 1);
+	}
+	MacSDL_PumpEvents();
+	assert(MacMousePoint.x == 199);
+	assert(MacMousePoint.y == 200);
+
+	int motion_messages = 0;
+	while (mac_pop_message(&message, true)) {
+		if (message.message == WM_MOUSEMOVE) {
+			motion_messages++;
+		}
+	}
+	assert(motion_messages == 1);
+
+	memset(&event, 0, sizeof(event));
+	event.type = SDL_MOUSEMOTION;
+	event.motion.x = 300;
+	event.motion.y = 150;
+	assert(SDL_PushEvent(&event) == 1);
+	MacSDL_PumpEvents();
+	motion_messages = 0;
+	while (mac_pop_message(&message, true)) {
+		if (message.message == WM_MOUSEMOVE) {
+			motion_messages++;
+		}
+	}
+	assert(motion_messages == 1);
+}
+
 int main()
 {
 	SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
 	SDL_setenv("RA_FULLSCREEN", "0", 1);
 	SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, "software", SDL_HINT_OVERRIDE);
 	assert(MacSDL_SetMode(640, 400));
+	check_mouse_motion_queue();
 	touch(SDL_FINGERDOWN, 1, .4f, .5f);
 	touch(SDL_FINGERDOWN, 2, .6f, .5f);
 	touch(SDL_FINGERMOTION, 1, .3f, .5f);
 	touch(SDL_FINGERMOTION, 2, .7f, .5f);
 	touch(SDL_FINGERUP, 1, .3f, .5f);
 	touch(SDL_FINGERUP, 2, .7f, .5f);
-	assert(MobileZoom.scale > 1.9f && MobileZoom.scale < 2.1f);
-	assert(right_clicks() == 0);
-	pair_tap();
-	assert(MobileZoom.scale > 1.9f);
-	assert(right_clicks() == 1);
-	pair_tap();
-	assert(MobileZoom.scale == 1.0f);
+	assert(MacTacticalZoom > 1.9f && MacTacticalZoom < 2.1f);
 	assert(right_clicks() == 0);
 
-	MobileZoom.scale = 2.0f;
+	/* A quick two-finger tap is a plain move; it does not reset the zoom. */
 	pair_tap();
-	touch(SDL_FINGERDOWN, 3, .5f, .5f);
-	touch(SDL_FINGERUP, 3, .5f, .5f);
+	assert(MacTacticalZoom > 1.9f);
+	assert(MacSDL_ConsumeMobilePlainMove() == 1);
+	assert(right_clicks() == 0);
 	pair_tap();
-	assert(MobileZoom.scale == 2.0f); // Single-finger input breaks a double tap.
-	SDL_Delay(MobilePinch_DoubleTapMs + 1);
-	pair_tap();
-	assert(MobileZoom.scale == 2.0f);
+	assert(MacTacticalZoom > 1.9f);
+	assert(MacSDL_ConsumeMobilePlainMove() == 1);
+	assert(right_clicks() == 0);
+
+	/* A quick three-finger tap shows the whole frame again. */
+	triple_tap();
+	assert(MacTacticalZoom == 1.0f);
+	assert(MacSDL_ConsumeMobilePlainMove() == 0);
+
+	/* Long press remains the right-click/deselect gesture. */
+	touch(SDL_FINGERDOWN, 7, .5f, .5f);
+	SDL_Delay(700);
+	MacSDL_PumpEvents();
+	assert(right_clicks() == 1);
+	touch(SDL_FINGERUP, 7, .5f, .5f);
+	(void)CameraPans;
+	(void)CameraRedraws;
+	check_zoom_rendering();
 	MacSDL_Shutdown();
 	return 0;
 }

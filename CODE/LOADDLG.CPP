@@ -11,6 +11,10 @@
 #include "function.h"
 #include <io.h>				// for unlink
 
+#if defined(RA_MOBILE_TOUCH)
+#include "ra_mobile_bridge.h"
+#endif
+
 
 /***********************************************************************************************
  * LoadOptionsClass::LoadOptionsClass -- class constructor                                     *
@@ -222,6 +226,11 @@ int LoadOptionsClass::Process(void)
 	/*
 	**	Main Processing Loop.
 	*/
+#if defined(RA_MOBILE_TOUCH)
+	if (Style == SAVE) {
+		RA95_MobileStartTextInput();
+	}
+#endif
 	Keyboard->Clear();
 	bool firsttime = true;
 	bool display = true;
@@ -535,6 +544,11 @@ int LoadOptionsClass::Process(void)
 		}
 	}
 
+#if defined(RA_MOBILE_TOUCH)
+	if (Style == SAVE) {
+		RA95_MobileStopTextInput();
+	}
+#endif
 	Clear_List(&listbtn);
 
 	if (cancel) return(false);

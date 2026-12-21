@@ -10,6 +10,10 @@
 
 #include	"function.h"
 
+#if defined(RA_MOBILE_TOUCH)
+#include	"ra_mobile_bridge.h"
+#endif
+
 #ifdef WIN32
 #define	SCROLL_DELAY	1
 #else
@@ -66,6 +70,26 @@ void ScrollClass::AI(KeyNumType &input, int x, int y)
 	static 	DirType	direction;
 	static unsigned long last_scroll_tick = 0xffffffffUL;
 	int		rate;
+
+#if defined(RA_MOBILE_TOUCH)
+	/*
+	**	Touch input uses the SDL camera (single-finger edge pan and two-finger
+	**	pan/zoom). Do not also let the legacy mouse-edge logic run; its
+	**	persistent virtual cursor would fight the camera and keep scrolling
+	**	after the finger is lifted. If the touch camera has no tactical target,
+	**	fall back to the legacy behavior instead of disabling scrolling.
+	*/
+	if (RA95_MobileTouchMode()) {
+		int view_x = 0;
+		int view_y = 0;
+		int view_w = 0;
+		int view_h = 0;
+		if (RA95_GetTacticalViewport(&view_x, &view_y, &view_w, &view_h)) {
+			HelpClass::AI(input, x, y);
+			return;
+		}
+	}
+#endif
 
 
 	/*
@@ -243,4 +267,3 @@ bool ScrollClass::Set_Autoscroll(int control)
 	}
 	return(old);
 }
-
