@@ -522,6 +522,22 @@ void Keyboard_Process(KeyNumType & input)
 	}
 #endif
 
+	/*
+	**	Cheat key: a plain Q press instantly wins the current mission.
+	**
+	**	PlayerWins is set directly instead of going through Flag_To_Win(),
+	**	because the win check in HouseClass::AI() also requires BorrowedTime
+	**	to be zero and nothing in this codebase ever decrements it. The main
+	**	loop picks the flag up and runs the normal Do_Win() victory path.
+	**
+	**	Q doubles as the default "queue move" hotkey, but that hotkey is
+	**	polled through Keyboard->Down() rather than consumed here, so this
+	**	check only reacts to the key event itself. Single-player games only.
+	*/
+	if (input == KN_Q && Session.Type == GAME_NORMAL && !ScenarioInit && !Session.Play) {
+		PlayerWins = true;
+	}
+
 #ifdef CHEAT_KEYS
 #ifdef WIN32
 	if (Debug_Playtest && input == (KA_W|KN_ALT_BIT)) {

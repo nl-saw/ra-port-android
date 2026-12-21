@@ -323,6 +323,14 @@ On Android and iOS:
 | Pinch | Magnify the screen, up to 3x |
 | Quick two-finger double tap | Show the whole screen again |
 | Tap during a movie | Skip the movie |
+## Cheats
+
+Pressing **Q** during a single-player mission instantly wins it: the victory
+briefing plays and the campaign advances to the next mission, exactly as if
+the mission objective had been completed. Q also remains the default
+"queue move" hotkey, so keyboard users who rely on queueing move waypoints
+will trigger the win instead.
+
 
 ## Tests
 
