@@ -216,6 +216,9 @@ static void check_message_overlay()
 	RA95_MobileMessageOverlayBegin(before, 640, 400, 640);
 	RA95_MobileMessageOverlayEnd(after, 640, 400, 640);
 	assert(MacOverlayActive);
+	/* The tactical page is restored so the original text is only in the overlay. */
+	assert(after[2 * 640 + 4] == before[2 * 640 + 4]);
+	assert(after[3 * 640 + 4] == before[3 * 640 + 4]);
 
 	MacLastPresentMs = 0;
 	MacSDL_Present8(after, 640, 400, 640);
@@ -229,6 +232,16 @@ static void check_message_overlay()
 	/* Away from the overlay the view is still the zoomed crop. */
 	unsigned char expected_zoomed = after[150 * 640 + 210];
 	assert((readback[100 * 640 + 100] & 0xFF) == expected_zoomed);
+
+	/* At zoom 1 the overlay is still the only copy of the message text. */
+	MacTacticalZoom = 1.0f;
+	MacLastPresentMs = 0;
+	MacSDL_Present8(after, 640, 400, 640);
+	assert(SDL_RenderReadPixels(MacRenderer, 0, SDL_PIXELFORMAT_ARGB8888,
+		readback, 640 * (int)sizeof(uint32_t)) == 0);
+	assert((readback[2 * 640 + 4] & 0xFF) == 200);
+	assert((readback[3 * 640 + 4] & 0xFF) == 201);
+	assert((readback[100 * 640 + 100] & 0xFF) == after[100 * 640 + 100]);
 
 	/* An empty message draw clears the overlay. */
 	RA95_MobileMessageOverlayBegin(after, 640, 400, 640);

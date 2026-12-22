@@ -2059,6 +2059,7 @@ static bool mac_render_frame_now(unsigned char const *pixels, int width, int hei
 {
 #if defined(RA_MOBILE_TOUCH)
 	bool apply_zoom = false;
+	bool map_view = false;
 	int map_x = 0;
 	int map_y = 0;
 	int map_w = 0;
@@ -2067,11 +2068,9 @@ static bool mac_render_frame_now(unsigned char const *pixels, int width, int hei
 	int crop_y = 0;
 	int crop_w = 0;
 	int crop_h = 0;
-	apply_zoom = mobile_zoom_applies() && width == MacWidth && height == MacHeight &&
-		MacTacticalZoom > MOBILE_CAMERA_MIN_ZOOM + 0.0001f;
-	if (apply_zoom && !mac_tactical_map_rect(&map_x, &map_y, &map_w, &map_h)) {
-		apply_zoom = false;
-	}
+	map_view = mobile_zoom_applies() && width == MacWidth && height == MacHeight &&
+		mac_tactical_map_rect(&map_x, &map_y, &map_w, &map_h);
+	apply_zoom = map_view && MacTacticalZoom > MOBILE_CAMERA_MIN_ZOOM + 0.0001f;
 	if (apply_zoom && !mac_visible_map_rect(&crop_x, &crop_y, &crop_w, &crop_h)) {
 		apply_zoom = false;
 	}
@@ -2145,7 +2144,13 @@ static bool mac_render_frame_now(unsigned char const *pixels, int width, int hei
 		map_destination.h = (float)map_h * (float)destination.h / (float)height;
 		SDL_RenderCopyF(MacRenderer, MacTexture, &source, &map_destination);
 	}
-	if (apply_zoom) {
+	/*
+	**	The message text was removed from the tactical page, so draw the
+	**	captured overlay at its original position/size for every live
+	**	tactical view (zoomed or not). It is hidden while dialogs or movies
+	**	are active because those are not a live tactical view.
+	*/
+	if (map_view) {
 		mac_draw_message_overlay(destination, width, height);
 	}
 #endif
@@ -2287,7 +2292,7 @@ extern "C" void RA95_MobileMessageOverlayBegin(unsigned char const *pixels, int 
 	MacOverlaySnapshotHeight = height;
 }
 
-extern "C" void RA95_MobileMessageOverlayEnd(unsigned char const *pixels, int width, int height, int pitch)
+extern "C" void RA95_MobileMessageOverlayEnd(unsigned char *pixels, int width, int height, int pitch)
 {
 	if (!pixels || width <= 0 || height <= 0 || pitch < width ||
 			width != MacOverlaySnapshotWidth || height != MacOverlaySnapshotHeight ||
@@ -2348,6 +2353,15 @@ extern "C" void RA95_MobileMessageOverlayEnd(unsigned char const *pixels, int wi
 	if (changed || active != MacOverlayActive) {
 		MacOverlayActive = active;
 		MacOverlayDirty = true;
+	}
+	/*
+	**	Remove the message text from the tactical page. The overlay is the only
+	**	place the text is drawn now, so the zoomed crop of the page cannot show
+	**	a second, scaled copy of it.
+	*/
+	for (int y = 0; y < height; ++y) {
+		memcpy(pixels + (size_t)y * (size_t)pitch,
+			MacOverlaySnapshot + (size_t)y * (size_t)width, (size_t)width);
 	}
 }
 

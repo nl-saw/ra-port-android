@@ -49,7 +49,7 @@ void RA95_MobileInjectKey(unsigned int vk, int shift);
 **	a text layer shown on top of the zoomed tactical view at original size.
 */
 void RA95_MobileMessageOverlayBegin(unsigned char const *pixels, int width, int height, int pitch);
-void RA95_MobileMessageOverlayEnd(unsigned char const *pixels, int width, int height, int pitch);
+void RA95_MobileMessageOverlayEnd(unsigned char *pixels, int width, int height, int pitch);
 
 #ifdef __cplusplus
 }

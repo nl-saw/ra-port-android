@@ -421,7 +421,7 @@ void GScreenClass::Render(void)
 		Session.Messages.Draw();
 #if defined(RA_MOBILE_TOUCH)
 		if (message_overlay) {
-			RA95_MobileMessageOverlayEnd((unsigned char const *)HidPage.Get_Offset(),
+			RA95_MobileMessageOverlayEnd((unsigned char *)HidPage.Get_Offset(),
 				message_overlay_width, message_overlay_height, message_overlay_pitch);
 			HidPage.Unlock();
 		}
