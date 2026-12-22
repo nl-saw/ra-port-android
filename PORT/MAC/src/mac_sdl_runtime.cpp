@@ -33,6 +33,15 @@ static bool MacQuitRequested = false;
 static bool MacFullscreen = false;
 static bool MacPresenting = false;
 static bool MacInTimerPump = false;
+static bool MacPresentPending = false;
+static unsigned char *MacPendingFrame = 0;
+static size_t MacPendingFrameBytes = 0;
+static int MacPendingWidth = 0;
+static int MacPendingHeight = 0;
+static int MacPendingPitch = 0;
+static DWORD MacLastPresentMs = 0;
+#define MAC_PRESENT_MIN_INTERVAL_MS 15
+static void mac_flush_pending_present(void);
 static SDL_threadID MacMainThread = 0;
 static uint32_t MacPalette[256];
 static MSG MacMessageQueue[512];
@@ -1516,6 +1525,13 @@ void MacSDL_Shutdown(void)
 		MacFrame = 0;
 		MacFramePixels = 0;
 	}
+	if (MacPendingFrame) {
+		free(MacPendingFrame);
+		MacPendingFrame = 0;
+		MacPendingFrameBytes = 0;
+	}
+	MacPresentPending = false;
+	MacLastPresentMs = 0;
 	mac_forget_uploaded_frame();
 	mac_destroy_video_objects();
 	if (MacSDLReady) {
@@ -1852,6 +1868,11 @@ static void mac_sdl_pump_events(bool allow_idle_delay)
 	}
 #if defined(RA_MOBILE_TOUCH)
 	mobile_camera_update();
+#endif
+	if (!MacPresenting) {
+		mac_flush_pending_present();
+	}
+#if defined(RA_MOBILE_TOUCH)
 	mobile_idle_delay(allow_idle_delay, saw_sdl_event);
 #endif
 }
@@ -1914,25 +1935,13 @@ int MacSDL_ConsumeMobilePlainMove(void)
 #endif
 }
 
-void MacSDL_Present8(unsigned char const *pixels, int width, int height, int pitch)
+/*
+**	Draw one frame into the renderer. Returns false when the frame cannot be
+**	rendered. The caller owns the MacPresenting guard, has already verified the
+**	renderer and texture are available, and calls SDL_RenderPresent itself.
+*/
+static bool mac_render_frame_now(unsigned char const *pixels, int width, int height, int pitch)
 {
-	if (!pixels || width <= 0 || height <= 0) {
-		return;
-	}
-	if (MacMainThread && SDL_ThreadID() != MacMainThread) {
-		return;
-	}
-	if (MacPresenting) {
-		return;
-	}
-
-	MacPresenting = true;
-	mac_sdl_pump_events(false);
-	if (!MacRenderer || !MacTexture) {
-		MacPresenting = false;
-		return;
-	}
-
 #if defined(RA_MOBILE_TOUCH)
 	bool apply_zoom = false;
 	int map_x = 0;
@@ -1960,8 +1969,7 @@ void MacSDL_Present8(unsigned char const *pixels, int width, int height, int pit
 	destination.w = viewport.w;
 	destination.h = viewport.h;
 	if (destination.w <= 0 || destination.h <= 0) {
-		MacPresenting = false;
-		return;
+		return false;
 	}
 
 	/*
@@ -1975,8 +1983,7 @@ void MacSDL_Present8(unsigned char const *pixels, int width, int height, int pit
 		if (needed > MacFramePixels) {
 			uint32_t *new_frame = (uint32_t *)realloc(MacFrame, (size_t)needed * sizeof(uint32_t));
 			if (!new_frame) {
-				MacPresenting = false;
-				return;
+				return false;
 			}
 			MacFrame = new_frame;
 			MacFramePixels = needed;
@@ -2024,7 +2031,110 @@ void MacSDL_Present8(unsigned char const *pixels, int width, int height, int pit
 		SDL_RenderCopyF(MacRenderer, MacTexture, &source, &map_destination);
 	}
 #endif
+	return true;
+}
+
+/*
+**	Remember the newest frame when a present is coalesced. The legacy engine
+**	draws to the primary surface through many small Lock/Unlock/Blt calls (for
+**	example every letter on the score screen); presenting each one would block
+**	on vsync per operation. Keep a copy of the latest frame instead; it is
+**	presented once the refresh interval has elapsed.
+*/
+static bool mac_remember_pending_present(unsigned char const *pixels, int width, int height, int pitch)
+{
+	size_t needed = (size_t)width * (size_t)height;
+	if (needed > MacPendingFrameBytes) {
+		unsigned char *new_frame = (unsigned char *)realloc(MacPendingFrame, needed);
+		if (!new_frame) {
+			MacPresentPending = false;
+			return false;
+		}
+		MacPendingFrame = new_frame;
+		MacPendingFrameBytes = needed;
+	}
+	if (!MacPendingFrame) {
+		MacPresentPending = false;
+		return false;
+	}
+	for (int y = 0; y < height; ++y) {
+		memcpy(MacPendingFrame + (size_t)y * (size_t)width,
+			pixels + (size_t)y * (size_t)pitch, (size_t)width);
+	}
+	MacPendingWidth = width;
+	MacPendingHeight = height;
+	MacPendingPitch = width;
+	MacPresentPending = true;
+	return true;
+}
+
+/*
+**	Present the coalesced frame once enough time has passed since the last
+**	present. Runs from the event/message pump so a deferred final frame still
+**	reaches the screen while the engine waits for input.
+*/
+static void mac_flush_pending_present(void)
+{
+	if (!MacPresentPending || MacPresenting || !MacRenderer || !MacTexture) {
+		return;
+	}
+	if (MacMainThread && SDL_ThreadID() != MacMainThread) {
+		return;
+	}
+	DWORD now = mac_now_ms();
+	if (MacLastPresentMs != 0 && (DWORD)(now - MacLastPresentMs) < MAC_PRESENT_MIN_INTERVAL_MS) {
+		return;
+	}
+	MacPresenting = true;
+	if (mac_render_frame_now(MacPendingFrame, MacPendingWidth, MacPendingHeight, MacPendingPitch)) {
+		SDL_RenderPresent(MacRenderer);
+		MacPresentPending = false;
+		MacLastPresentMs = now;
+	}
+	MacPresenting = false;
+}
+
+void MacSDL_Present8(unsigned char const *pixels, int width, int height, int pitch)
+{
+	if (!pixels || width <= 0 || height <= 0) {
+		return;
+	}
+	if (MacMainThread && SDL_ThreadID() != MacMainThread) {
+		return;
+	}
+	if (MacPresenting) {
+		return;
+	}
+
+	MacPresenting = true;
+	mac_sdl_pump_events(false);
+	if (!MacRenderer || !MacTexture) {
+		MacPresenting = false;
+		return;
+	}
+
+	/*
+	**	Coalesce presents. The legacy engine draws directly to the primary
+	**	surface in many small Lock/Unlock/Blt operations. Presenting on every
+	**	operation blocks on vsync once per operation and turns score-screen
+	**	animations (and any other direct-to-screen drawing) into a crawl.
+	**	Keep only the newest frame and present at most once per refresh.
+	*/
+	DWORD now = mac_now_ms();
+	if (MacLastPresentMs != 0 &&
+			(DWORD)(now - MacLastPresentMs) < MAC_PRESENT_MIN_INTERVAL_MS) {
+		if (mac_remember_pending_present(pixels, width, height, pitch)) {
+			MacPresenting = false;
+			return;
+		}
+	}
+	if (!mac_render_frame_now(pixels, width, height, pitch)) {
+		MacPresenting = false;
+		return;
+	}
 	SDL_RenderPresent(MacRenderer);
+	MacPresentPending = false;
+	MacLastPresentMs = now;
 	MacPresenting = false;
 }
 

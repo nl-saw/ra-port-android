@@ -132,6 +132,54 @@ static void check_zoom_rendering()
 }
 
 /*
+**	The legacy engine draws directly to the primary surface in many small
+**	operations. Presents inside the refresh interval are coalesced: the newest
+**	frame is kept and presented by the next pump after the interval, instead
+**	of blocking on vsync for every operation (score-screen animations).
+*/
+static void check_present_coalescing()
+{
+	static unsigned char frame_a[640 * 400];
+	static unsigned char frame_b[640 * 400];
+	static uint32_t readback[640 * 400];
+	for (int index = 0; index < 640 * 400; ++index) {
+		frame_a[index] = (unsigned char)(index & 0x3F);
+		frame_b[index] = (unsigned char)(0x80 | (index & 0x3F));
+	}
+
+	SDL_Texture *target = SDL_CreateTexture(MacRenderer, SDL_PIXELFORMAT_ARGB8888,
+		SDL_TEXTUREACCESS_TARGET, 640, 400);
+	assert(target != 0);
+	assert(SDL_SetRenderTarget(MacRenderer, target) == 0);
+
+	MacLastPresentMs = 0;
+	MacPresentPending = false;
+	MacSDL_Present8(frame_a, 640, 400, 640);
+	assert(SDL_RenderReadPixels(MacRenderer, 0, SDL_PIXELFORMAT_ARGB8888,
+		readback, 640 * (int)sizeof(uint32_t)) == 0);
+	assert((readback[0] & 0xFF) == frame_a[0]);
+
+	/* Inside the interval: newest frame kept, target not presented yet. */
+	MacLastPresentMs = mac_now_ms();
+	MacSDL_Present8(frame_b, 640, 400, 640);
+	assert(MacPresentPending);
+	assert(SDL_RenderReadPixels(MacRenderer, 0, SDL_PIXELFORMAT_ARGB8888,
+		readback, 640 * (int)sizeof(uint32_t)) == 0);
+	assert((readback[0] & 0xFF) == frame_a[0]);
+
+	/* After the interval, the event pump presents the coalesced frame. */
+	SDL_Delay(20);
+	MacSDL_PumpEvents();
+	assert(!MacPresentPending);
+	assert(SDL_RenderReadPixels(MacRenderer, 0, SDL_PIXELFORMAT_ARGB8888,
+		readback, 640 * (int)sizeof(uint32_t)) == 0);
+	assert((readback[0] & 0xFF) == frame_b[0]);
+
+	assert(SDL_SetRenderTarget(MacRenderer, 0) == 0);
+	SDL_DestroyTexture(target);
+}
+
+/*
 **	Mouse motion posts one WM_MOUSEMOVE at a time; the newest position lives
 **	in MacMousePoint for GetCursorPos(), so a fast mouse cannot fill the queue.
 */
@@ -215,6 +263,7 @@ int main()
 	(void)CameraPans;
 	(void)CameraRedraws;
 	check_zoom_rendering();
+	check_present_coalescing();
 	MacSDL_Shutdown();
 	return 0;
 }

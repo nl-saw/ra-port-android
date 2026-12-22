@@ -23,6 +23,7 @@
 - Restricted tactical zoom to the tactical viewport on the GPU; the sidebar and HUD stay unscaled.
 - Cached palette conversion and texture uploads for unchanged frames, so static screens (for example map selection) do not re-upload the frame texture 15 times a second. This avoids an Adreno `glBindTexture` crash.
 - Enabled vsync on the mobile renderer (with an uncapped fallback if the EGL stack rejects it), avoiding an Adreno `eglSwapBuffers` crash when opening map select.
+- Coalesced primary-surface presents so the after-mission score screen and hall-of-fame animations no longer block on vsync for every small drawing operation.
 - Fixed dragging a selection rectangle stalling the simulation: the software cursor's 60 Hz timer was presenting the primary surface on every Lock/Unlock pair, blocking on vsync inside the input path. Frames now present only from the normal display blit.
 - Suspended the touch camera while win/lose/restart dialogs are active.
 - Added Android IME text entry for save descriptions and hall-of-fame names, including re-showing the keyboard when an active prompt is tapped.
