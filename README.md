@@ -15,7 +15,8 @@
 
 > These Android fixes have been tested on Android only. The iOS build has not been tested with them.
 
-- Carried over the Android touch camera [from the CnC-Port work](https://github.com/nl-saw/cnc-port-android): one-finger edge panning with selection clamping, two-finger pan/zoom, zoomed views reaching map edges, smooth pan batching, and a zoom deadband.
+- Much work was ported over from https://github.com/nl-saw/cnc-port-android
+- Carried over the Android touch camera from the CnC-Port work: one-finger edge panning with selection clamping, two-finger pan/zoom, zoomed views reaching map edges, smooth pan batching, and a zoom deadband.
 - Ported player attack-move from CnC-Port: a normal tap-to-move engages the best enemy inside weapon range and then resumes to the clicked destination. Alt+click (desktop) or a quick two-finger tap (touch) issues a plain move. Dying enemies are skipped and a rejected target does not strand the unit.
 - Touch gestures after that port: quick two-finger tap = plain move, quick three-finger tap = show the whole screen again, long press = right click/deselect, and a tap during a movie skips it.
 - Stopped one-finger edge panning once a selection drag is active, and ignored extra fingers until the drag ends, so pinch cannot cancel the rubber band.
