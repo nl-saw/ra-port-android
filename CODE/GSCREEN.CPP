@@ -9,6 +9,9 @@
  */
 
 #include "function.h"
+#if defined(RA_MOBILE_TOUCH)
+#include "ra_mobile_bridge.h"
+#endif
 
 
 GadgetClass * GScreenClass::Buttons = 0;
@@ -396,7 +399,33 @@ void GScreenClass::Render(void)
 			Session.Messages.Set_Width(
 				Lepton_To_Cell(Map.TacLeptonWidth) * ICON_PIXEL_W);
 		}
+#if defined(RA_MOBILE_TOUCH)
+		/*
+		**	Capture the mission/message text as a separate layer so the mobile
+		**	zoomed tactical view can draw it on top at its original size.
+		*/
+		unsigned char const *message_overlay = 0;
+		int message_overlay_width = 0;
+		int message_overlay_height = 0;
+		int message_overlay_pitch = 0;
+		if (HidPage.Lock()) {
+			message_overlay = (unsigned char const *)HidPage.Get_Offset();
+			message_overlay_width = HidPage.Get_Width();
+			message_overlay_height = HidPage.Get_Height();
+			message_overlay_pitch = HidPage.Get_Pitch() > 0 ?
+				HidPage.Get_Pitch() : HidPage.Get_Width() + HidPage.Get_XAdd();
+			RA95_MobileMessageOverlayBegin(message_overlay, message_overlay_width,
+				message_overlay_height, message_overlay_pitch);
+		}
+#endif
 		Session.Messages.Draw();
+#if defined(RA_MOBILE_TOUCH)
+		if (message_overlay) {
+			RA95_MobileMessageOverlayEnd((unsigned char const *)HidPage.Get_Offset(),
+				message_overlay_width, message_overlay_height, message_overlay_pitch);
+			HidPage.Unlock();
+		}
+#endif
 
 		Blit_Display();
 		IsToUpdate = false;

@@ -43,6 +43,14 @@ void RA95_MobileStopTextInput(void);
 */
 void RA95_MobileInjectKey(unsigned int vk, int shift);
 
+/*
+**	Mission/message overlay. The renderer is told the tactical page just
+**	before and just after Session.Messages is drawn; the changed pixels become
+**	a text layer shown on top of the zoomed tactical view at original size.
+*/
+void RA95_MobileMessageOverlayBegin(unsigned char const *pixels, int width, int height, int pitch);
+void RA95_MobileMessageOverlayEnd(unsigned char const *pixels, int width, int height, int pitch);
+
 #ifdef __cplusplus
 }
 #endif

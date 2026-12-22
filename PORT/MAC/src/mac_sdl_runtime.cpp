@@ -42,6 +42,31 @@ static int MacPendingPitch = 0;
 static DWORD MacLastPresentMs = 0;
 #define MAC_PRESENT_MIN_INTERVAL_MS 15
 static void mac_flush_pending_present(void);
+
+/*
+**	Message/reminder overlay: the game reports the tactical page just before
+**	and just after drawing Session.Messages. The changed pixels form a
+**	transparent 8-bit text layer that is drawn on top of the zoomed tactical
+**	view, so reminders stay at the top-left in their original size.
+*/
+static unsigned char *MacOverlaySnapshot = 0;
+static size_t MacOverlaySnapshotBytes = 0;
+static int MacOverlaySnapshotWidth = 0;
+static int MacOverlaySnapshotHeight = 0;
+static unsigned char *MacOverlayPixels = 0;
+static size_t MacOverlayPixelsBytes = 0;
+static int MacOverlayWidth = 0;
+static int MacOverlayHeight = 0;
+static uint32_t *MacOverlayARGB = 0;
+static size_t MacOverlayARGBPixels = 0;
+static SDL_Texture *MacOverlayTexture = 0;
+static bool MacOverlayActive = false;
+static bool MacOverlayDirty = false;
+static int MacOverlayMinX = 0;
+static int MacOverlayMinY = 0;
+static int MacOverlayMaxX = -1;
+static int MacOverlayMaxY = -1;
+static void mac_destroy_overlay_texture(void);
 static SDL_threadID MacMainThread = 0;
 static uint32_t MacPalette[256];
 static MSG MacMessageQueue[512];
@@ -1331,6 +1356,7 @@ static void mobile_camera_update(void)
 static void mac_destroy_video_objects(void)
 {
 	mac_forget_uploaded_frame();
+	mac_destroy_overlay_texture();
 	if (MacTexture) {
 		SDL_DestroyTexture(MacTexture);
 		MacTexture = 0;
@@ -1416,6 +1442,7 @@ static void mac_recreate_renderer_after_reset(void)
 	}
 	SDL_Log("Red Alert: renderer device reset; recreating renderer and texture");
 	mac_forget_uploaded_frame();
+	mac_destroy_overlay_texture();
 	if (MacTexture) {
 		SDL_DestroyTexture(MacTexture);
 		MacTexture = 0;
@@ -1532,6 +1559,27 @@ void MacSDL_Shutdown(void)
 	}
 	MacPresentPending = false;
 	MacLastPresentMs = 0;
+	if (MacOverlaySnapshot) {
+		free(MacOverlaySnapshot);
+		MacOverlaySnapshot = 0;
+		MacOverlaySnapshotBytes = 0;
+	}
+	if (MacOverlayPixels) {
+		free(MacOverlayPixels);
+		MacOverlayPixels = 0;
+		MacOverlayPixelsBytes = 0;
+	}
+	if (MacOverlayARGB) {
+		free(MacOverlayARGB);
+		MacOverlayARGB = 0;
+		MacOverlayARGBPixels = 0;
+	}
+	MacOverlaySnapshotWidth = 0;
+	MacOverlaySnapshotHeight = 0;
+	MacOverlayWidth = 0;
+	MacOverlayHeight = 0;
+	MacOverlayActive = false;
+	MacOverlayDirty = false;
 	mac_forget_uploaded_frame();
 	mac_destroy_video_objects();
 	if (MacSDLReady) {
@@ -1559,6 +1607,7 @@ void MacSDL_SetPalette(PALETTEENTRY const *entries, int count)
 	}
 	if (changed) {
 		MacUploadedFrameValid = false;
+		MacOverlayDirty = true;
 	}
 }
 
@@ -1935,6 +1984,72 @@ int MacSDL_ConsumeMobilePlainMove(void)
 #endif
 }
 
+static void mac_destroy_overlay_texture(void)
+{
+	if (MacOverlayTexture) {
+		SDL_DestroyTexture(MacOverlayTexture);
+		MacOverlayTexture = 0;
+	}
+	MacOverlayDirty = true;
+}
+
+/*
+**	Draw the captured message/reminder pixels over the current frame at their
+**	original pixel size and position (transparent where no message was drawn).
+*/
+static void mac_draw_message_overlay(SDL_Rect const &destination, int width, int height)
+{
+	if (!MacOverlayActive || MacOverlayWidth != width || MacOverlayHeight != height ||
+			!MacOverlayPixels || MacOverlayMaxX < MacOverlayMinX ||
+			MacOverlayMaxY < MacOverlayMinY) {
+		return;
+	}
+	int needed = width * height;
+	if (!MacOverlayTexture) {
+		MacOverlayTexture = SDL_CreateTexture(MacRenderer, SDL_PIXELFORMAT_ARGB8888,
+			SDL_TEXTUREACCESS_STREAMING, width, height);
+		if (!MacOverlayTexture) {
+			return;
+		}
+		SDL_SetTextureBlendMode(MacOverlayTexture, SDL_BLENDMODE_BLEND);
+		MacOverlayDirty = true;
+	}
+	if ((size_t)needed > MacOverlayARGBPixels) {
+		uint32_t *new_argb = (uint32_t *)realloc(MacOverlayARGB,
+			(size_t)needed * sizeof(uint32_t));
+		if (!new_argb) {
+			return;
+		}
+		MacOverlayARGB = new_argb;
+		MacOverlayARGBPixels = (size_t)needed;
+	}
+	if (MacOverlayDirty) {
+		for (int index = 0; index < needed; ++index) {
+			unsigned char value = MacOverlayPixels[index];
+			MacOverlayARGB[index] = value ? MacPalette[value] : 0;
+		}
+		if (SDL_UpdateTexture(MacOverlayTexture, 0, MacOverlayARGB,
+				width * (int)sizeof(uint32_t)) == 0) {
+			MacOverlayDirty = false;
+		}
+	}
+	SDL_Rect source;
+	source.x = MacOverlayMinX;
+	source.y = MacOverlayMinY;
+	source.w = MacOverlayMaxX - MacOverlayMinX + 1;
+	source.h = MacOverlayMaxY - MacOverlayMinY + 1;
+	SDL_Rect overlay_destination;
+	overlay_destination.x = destination.x +
+		(int)((long long)MacOverlayMinX * destination.w / width);
+	overlay_destination.y = destination.y +
+		(int)((long long)MacOverlayMinY * destination.h / height);
+	overlay_destination.w = (int)((long long)source.w * destination.w / width);
+	overlay_destination.h = (int)((long long)source.h * destination.h / height);
+	if (overlay_destination.w < 1) overlay_destination.w = 1;
+	if (overlay_destination.h < 1) overlay_destination.h = 1;
+	SDL_RenderCopy(MacRenderer, MacOverlayTexture, &source, &overlay_destination);
+}
+
 /*
 **	Draw one frame into the renderer. Returns false when the frame cannot be
 **	rendered. The caller owns the MacPresenting guard, has already verified the
@@ -2029,6 +2144,9 @@ static bool mac_render_frame_now(unsigned char const *pixels, int width, int hei
 		map_destination.w = (float)map_w * (float)destination.w / (float)width;
 		map_destination.h = (float)map_h * (float)destination.h / (float)height;
 		SDL_RenderCopyF(MacRenderer, MacTexture, &source, &map_destination);
+	}
+	if (apply_zoom) {
+		mac_draw_message_overlay(destination, width, height);
 	}
 #endif
 	return true;
@@ -2136,6 +2254,101 @@ void MacSDL_Present8(unsigned char const *pixels, int width, int height, int pit
 	MacPresentPending = false;
 	MacLastPresentMs = now;
 	MacPresenting = false;
+}
+
+/*
+**	Message/reminder overlay capture. Called by GScreenClass::Render around
+**	Session.Messages.Draw(). The diff between the two frames is the message
+**	text layer (0 = transparent).
+*/
+extern "C" void RA95_MobileMessageOverlayBegin(unsigned char const *pixels, int width, int height, int pitch)
+{
+	if (!pixels || width <= 0 || height <= 0 || pitch < width) {
+		MacOverlaySnapshotWidth = 0;
+		MacOverlaySnapshotHeight = 0;
+		return;
+	}
+	size_t needed = (size_t)width * (size_t)height;
+	if (needed > MacOverlaySnapshotBytes) {
+		unsigned char *new_snapshot = (unsigned char *)realloc(MacOverlaySnapshot, needed);
+		if (!new_snapshot) {
+			MacOverlaySnapshotWidth = 0;
+			MacOverlaySnapshotHeight = 0;
+			return;
+		}
+		MacOverlaySnapshot = new_snapshot;
+		MacOverlaySnapshotBytes = needed;
+	}
+	for (int y = 0; y < height; ++y) {
+		memcpy(MacOverlaySnapshot + (size_t)y * (size_t)width,
+			pixels + (size_t)y * (size_t)pitch, (size_t)width);
+	}
+	MacOverlaySnapshotWidth = width;
+	MacOverlaySnapshotHeight = height;
+}
+
+extern "C" void RA95_MobileMessageOverlayEnd(unsigned char const *pixels, int width, int height, int pitch)
+{
+	if (!pixels || width <= 0 || height <= 0 || pitch < width ||
+			width != MacOverlaySnapshotWidth || height != MacOverlaySnapshotHeight ||
+			!MacOverlaySnapshot) {
+		MacOverlayActive = false;
+		MacOverlayDirty = true;
+		return;
+	}
+	size_t needed = (size_t)width * (size_t)height;
+	if (needed > MacOverlayPixelsBytes) {
+		unsigned char *new_pixels = (unsigned char *)realloc(MacOverlayPixels, needed);
+		if (!new_pixels) {
+			MacOverlayActive = false;
+			MacOverlayDirty = true;
+			return;
+		}
+		MacOverlayPixels = new_pixels;
+		MacOverlayPixelsBytes = needed;
+	}
+	bool changed = (MacOverlayWidth != width || MacOverlayHeight != height);
+	if (changed) {
+		memset(MacOverlayPixels, 0, needed);
+	}
+	int min_x = width;
+	int min_y = height;
+	int max_x = -1;
+	int max_y = -1;
+	for (int y = 0; y < height; ++y) {
+		unsigned char const *after_row = pixels + (size_t)y * (size_t)pitch;
+		unsigned char const *before_row = MacOverlaySnapshot + (size_t)y * (size_t)width;
+		unsigned char *overlay_row = MacOverlayPixels + (size_t)y * (size_t)width;
+		for (int x = 0; x < width; ++x) {
+			unsigned char value = 0;
+			if (after_row[x] != before_row[x]) {
+				value = after_row[x];
+			}
+			if (overlay_row[x] != value) {
+				overlay_row[x] = value;
+				changed = true;
+			}
+			if (value) {
+				if (x < min_x) min_x = x;
+				if (x > max_x) max_x = x;
+				if (y < min_y) min_y = y;
+				if (y > max_y) max_y = y;
+			}
+		}
+	}
+	MacOverlayWidth = width;
+	MacOverlayHeight = height;
+	bool active = (max_x >= min_x && max_y >= min_y);
+	if (active) {
+		MacOverlayMinX = min_x;
+		MacOverlayMinY = min_y;
+		MacOverlayMaxX = max_x;
+		MacOverlayMaxY = max_y;
+	}
+	if (changed || active != MacOverlayActive) {
+		MacOverlayActive = active;
+		MacOverlayDirty = true;
+	}
 }
 
 extern "C" void RA95_MobileStartTextInput(void)

@@ -21,6 +21,7 @@
 - Touch gestures after that port: quick two-finger tap = plain move, quick three-finger tap = show the whole screen again, long press = right click/deselect, and a tap during a movie skips it.
 - Stopped one-finger edge panning once a selection drag is active, and ignored extra fingers until the drag ends, so pinch cannot cancel the rubber band.
 - Restricted tactical zoom to the tactical viewport on the GPU; the sidebar and HUD stay unscaled.
+- Kept mission reminder text at its original size and top-left position over the zoomed tactical view by capturing the message layer and compositing it after the zoom overlay.
 - Cached palette conversion and texture uploads for unchanged frames, so static screens (for example map selection) do not re-upload the frame texture 15 times a second. This avoids an Adreno `glBindTexture` crash.
 - Enabled vsync on the mobile renderer (with an uncapped fallback if the EGL stack rejects it), avoiding an Adreno `eglSwapBuffers` crash when opening map select.
 - Coalesced primary-surface presents so the after-mission score screen and hall-of-fame animations no longer block on vsync for every small drawing operation.

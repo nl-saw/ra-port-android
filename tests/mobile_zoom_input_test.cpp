@@ -180,6 +180,67 @@ static void check_present_coalescing()
 }
 
 /*
+**	Mission/message text captured around Session.Messages.Draw() must be
+**	composited over the zoomed tactical view at its original screen position
+**	and size.
+*/
+static void check_message_overlay()
+{
+	static unsigned char before[640 * 400];
+	static unsigned char after[640 * 400];
+	static uint32_t readback[640 * 400];
+	for (int y = 0; y < 400; ++y) {
+		for (int x = 0; x < 640; ++x) {
+			before[y * 640 + x] = (unsigned char)((x * 3 + y * 5) & 0xFF);
+		}
+	}
+	memcpy(after, before, sizeof(before));
+	for (int x = 4; x < 10; ++x) {
+		after[2 * 640 + x] = 200;
+		after[3 * 640 + x] = 201;
+	}
+
+	SDL_Texture *target = SDL_CreateTexture(MacRenderer, SDL_PIXELFORMAT_ARGB8888,
+		SDL_TEXTUREACCESS_TARGET, 640, 400);
+	assert(target != 0);
+	assert(SDL_SetRenderTarget(MacRenderer, target) == 0);
+
+	TestMapX = 0;
+	TestMapY = 0;
+	TestMapW = 640;
+	TestMapH = 400;
+	MacTacticalZoom = 2.0f;
+	MacZoomOffsetX = 0.0f;
+	MacZoomOffsetY = 0.0f;
+
+	RA95_MobileMessageOverlayBegin(before, 640, 400, 640);
+	RA95_MobileMessageOverlayEnd(after, 640, 400, 640);
+	assert(MacOverlayActive);
+
+	MacLastPresentMs = 0;
+	MacSDL_Present8(after, 640, 400, 640);
+	assert(SDL_RenderReadPixels(MacRenderer, 0, SDL_PIXELFORMAT_ARGB8888,
+		readback, 640 * (int)sizeof(uint32_t)) == 0);
+
+	/* The message pixels stay at their original position, unscaled. */
+	assert((readback[2 * 640 + 4] & 0xFF) == 200);
+	assert((readback[3 * 640 + 4] & 0xFF) == 201);
+
+	/* Away from the overlay the view is still the zoomed crop. */
+	unsigned char expected_zoomed = after[150 * 640 + 210];
+	assert((readback[100 * 640 + 100] & 0xFF) == expected_zoomed);
+
+	/* An empty message draw clears the overlay. */
+	RA95_MobileMessageOverlayBegin(after, 640, 400, 640);
+	RA95_MobileMessageOverlayEnd(after, 640, 400, 640);
+	assert(!MacOverlayActive);
+
+	assert(SDL_SetRenderTarget(MacRenderer, 0) == 0);
+	SDL_DestroyTexture(target);
+	MacTacticalZoom = 1.0f;
+}
+
+/*
 **	Mouse motion posts one WM_MOUSEMOVE at a time; the newest position lives
 **	in MacMousePoint for GetCursorPos(), so a fast mouse cannot fill the queue.
 */
@@ -264,6 +325,7 @@ int main()
 	(void)CameraRedraws;
 	check_zoom_rendering();
 	check_present_coalescing();
+	check_message_overlay();
 	MacSDL_Shutdown();
 	return 0;
 }
